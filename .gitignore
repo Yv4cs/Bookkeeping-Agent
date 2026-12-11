@@ -1,0 +1,13 @@
+# Secrets: Anthropic key, Xero OAuth client secret and tokens
+.env
+*.token.json
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Generated data and paid model outputs: rebuild with the generator, keep raw outputs local
+data/
+outputs/

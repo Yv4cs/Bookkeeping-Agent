@@ -1,0 +1,238 @@
+# GST rules table v0: Australia, for a GST-registered business on Xero.
+#
+# How this file is used: the model only labels each line with a `fee_type`
+# from this file. Code looks the fee type up here and decides the GST credit.
+# The model never computes GST.
+#
+# Written 2026-12-06 from public ATO / state sources (links per rule).
+# Not reviewed by an accountant yet. `confidence` says how sure the sources are:
+#   high   = stated directly by the ATO or legislation
+#   medium = ATO guidance by analogy, or consistent state/industry sources
+#   low    = inferred; flag every line that uses it
+#
+# Design choice (see docs/gst-rules-research.md):
+# The decision that changes the BAS is `gst_credit` (how much GST we can claim).
+# Under Simpler BAS (GST turnover < $10M) purchases only appear at 1B, so the
+# choice between Xero's no-GST tax rates ("GST Free Expenses", "Input Taxed",
+# "BAS Excluded") does not change the amount lodged. That label is therefore a
+# per-client setting (`xero_tax_rate_defaults`), not a rule.
+
+version: 0
+country: AU
+gst_rate: 0.10
+
+settings:
+  # Purchases above this need a tax invoice to claim a GST credit (ATO: $82.50 incl. GST).
+  tax_invoice_threshold_incl_gst: 82.50
+  # Per vehicle: the GST credit is limited to the business-use share.
+  default_vehicle_business_use: 1.0   # override per vehicle; < 1.0 reduces every vehicle credit
+
+# Per-client mapping from our decision to a Xero tax rate name.
+# Verify the names in the Demo Company (AU) in M0; the accountant can change these.
+xero_tax_rate_defaults:
+  full_credit: "GST on Expenses"
+  no_gst_purchase: "GST Free Expenses"
+  input_taxed_purchase: "Input Taxed"        # some firms use "GST Free Expenses" or "BAS Excluded"
+  outside_gst: "BAS Excluded"               # government taxes/fees, transfers
+  transfer: null                            # card repayments: reconciled as a transfer, no tax rate
+
+sources:
+  ato_gst_home: https://www.ato.gov.au/businesses-and-organisations/gst-excise-and-indirect-taxes/gst
+  ato_no_credit: https://www.ato.gov.au/businesses-and-organisations/gst-excise-and-indirect-taxes/gst/claiming-gst-credits/when-you-cannot-claim-a-gst-credit
+  ato_financial_supplies: https://www.ato.gov.au/businesses-and-organisations/gst-excise-and-indirect-taxes/gst/when-to-charge-gst-and-when-not-to/input-taxed-sales/financial-supplies
+  ato_bnpl_fees: https://www.ato.gov.au/law/view/pdf/adhoc-sgml/gst-buy-now-pay-later-c1.pdf
+  ato_simpler_bas: https://www.ato.gov.au/businesses-and-organisations/preparing-lodging-and-paying/business-activity-statements-bas/goods-and-services-tax-gst/simpler-bas-gst-bookkeeping-guide
+  ato_motor_vehicles: https://www.ato.gov.au/business/gst/in-detail/your-industry/motor-vehicle-and-transport/gst-and-motor-vehicles/
+  ato_div81: https://www.ato.gov.au/businesses-and-organisations/corporate-tax-measures-and-assurance/government-entities/gst-for-government/payments-to-government-agencies-under-division-81
+  ato_insurance: https://www.ato.gov.au/business/gst/in-detail/your-industry/financial-services-and-insurance/gst-and-insurance/
+  ato_cross_border_b2b: https://www.ato.gov.au/businesses-and-organisations/international-tax-for-business/in-detail/doing-business-in-australia-or-overseas/gst-cross-border-transactions-between-businesses
+  ato_reverse_charge: https://www.ato.gov.au/businesses-and-organisations/gst-excise-and-indirect-taxes/gst/in-detail/rules-for-specific-transactions/international-transactions/reverse-charge-gst-on-offshore-goods-and-services-purchases
+  ato_importing: https://www.ato.gov.au/businesses-and-organisations/gst-excise-and-indirect-taxes/gst/in-detail/rules-for-specific-transactions/international-transactions/australian-business-importing-goods-and-services
+  maic_qld_ctp_gst: https://maic.qld.gov.au/gst/
+  sa_ctp_itc: https://www.ctp.sa.gov.au/vehicle-owners/ctp-premiums/input-tax-credits
+  nsw_insurance_duty: https://www.revenue.nsw.gov.au/taxes-duties-levies-royalties/insurance-duty
+  tas_transport_fees: https://transport.tas.gov.au/__data/assets/pdf_file/0007/520882/Fees_2024-25.pdf
+
+# gst_credit values:
+#   full        = claim GST printed on a valid tax invoice (≈ 1/11 of the GST-inclusive line)
+#   none        = no GST in the price, nothing to claim
+#   business_use = full credit × vehicle business-use share
+#   mirror      = same treatment as the original purchase (refunds)
+#   check       = cannot be decided from the document; always flag
+# flags are raised in addition to the decision, with the text shown to the reviewer.
+
+fee_types:
+
+  # ---------- A. Credit card statement lines ----------
+  card_purchase_local:
+    description: Purchase from an Australian merchant
+    gst_credit: full
+    xero_decision: full_credit
+    flags:
+      - when: amount > tax_invoice_threshold_incl_gst
+        text: "Over $82.50: a tax invoice is needed to claim the GST credit. Attach the receipt."
+      - when: merchant_category in [restaurants, entertainment]
+        text: "Entertainment: GST credit may be denied. Check before claiming."
+    note: The statement is not a tax invoice; the real GST comes from the receipt.
+    sources: [ato_no_credit]
+    confidence: high
+
+  card_purchase_overseas:
+    description: Purchase from an overseas merchant (digital services, software, goods)
+    gst_credit: none
+    xero_decision: no_gst_purchase
+    flags:
+      - when: receipt_shows_au_gst
+        text: "Overseas supplier charged Australian GST. A GST-registered business that gives its ABN should not be charged; ask the supplier for a refund. A credit is only claimable with a valid tax invoice."
+    note: Reverse charge applies only if the business is not entitled to a full credit (e.g. private use); then flag.
+    sources: [ato_cross_border_b2b, ato_reverse_charge]
+    confidence: medium
+
+  card_international_transaction_fee:
+    description: Bank's foreign currency / international transaction fee
+    gst_credit: none
+    xero_decision: input_taxed_purchase
+    note: Bank fees and currency exchange are financial supplies (input taxed). Kept as its own statement line.
+    sources: [ato_no_credit, ato_financial_supplies]
+    confidence: medium
+
+  card_interest:
+    description: Interest charged on the card
+    gst_credit: none
+    xero_decision: input_taxed_purchase
+    sources: [ato_financial_supplies, ato_no_credit]
+    confidence: high
+
+  card_fee:
+    description: Annual fee, late fee, cash advance fee, other card account fees
+    gst_credit: none
+    xero_decision: input_taxed_purchase
+    sources: [ato_no_credit, ato_bnpl_fees]
+    confidence: high
+
+  card_refund:
+    description: Merchant refund or reversal
+    gst_credit: mirror
+    xero_decision: mirror
+    flags:
+      - when: original_purchase_not_found
+        text: "Refund with no matching purchase on this or the previous statement. Check which purchase it reverses."
+    note: Imported as its own positive line; never netted against the purchase.
+    sources: [ato_gst_home]
+    confidence: high
+
+  card_repayment:
+    description: Payment to the card from a bank account
+    gst_credit: none
+    xero_decision: transfer
+    note: Not an expense. Reconciled in Xero as a transfer between accounts.
+    sources: [ato_gst_home]
+    confidence: high
+
+  spoilage_tag:
+    description: Line the bookkeeper tracks as stock spoilage / wastage
+    gst_credit: unchanged
+    xero_decision: unchanged
+    note: >
+      A tag (Xero tracking category), not a tax decision. GST follows the underlying
+      purchase. Whether destroyed trading stock needs a GST adjustment was NOT confirmed
+      by our sources (GSTR 2000/19 on adjustment events is the place to check), so every
+      spoilage line is flagged.
+    flags:
+      - when: always
+        text: "Spoilage line: tagged for tracking. GST left as on the original purchase; check whether an adjustment is needed."
+    sources: []
+    confidence: low
+
+  # ---------- B. Vehicle registration and insurance ----------
+  rego_registration_fee:
+    description: State government registration fee (also called vehicle licence fee / motor tax)
+    gst_credit: none
+    xero_decision: outside_gst
+    note: Government fee for an authorisation, outside GST under Division 81. State schedules (e.g. TAS) show GST "No".
+    sources: [ato_div81, tas_transport_fees, ato_motor_vehicles]
+    confidence: medium
+
+  rego_government_charge_other:
+    description: Other government charges on the notice (traffic improvement fee, levies, admin fees)
+    gst_credit: none
+    xero_decision: outside_gst
+    flags:
+      - when: notice_shows_gst_on_line
+        text: "Notice shows GST on a government charge. Follow the notice if the line is a commercial service; otherwise check."
+    sources: [ato_div81]
+    confidence: low
+
+  rego_plates:
+    description: Number plate fees
+    gst_credit: check
+    xero_decision: check
+    note: Standard plates are often a government fee; personalised/custom plates are usually a taxable sale. Decide from the notice.
+    sources: []
+    confidence: low
+
+  ctp_premium:
+    description: Compulsory third party insurance (CTP / green slip / TAC / MAIC), alone or inside the rego notice
+    gst_credit: business_use
+    xero_decision: full_credit
+    note: GST-registered businesses can claim GST on CTP since 1 July 2003. In QLD and SA CTP is collected with registration.
+    sources: [maic_qld_ctp_gst, sa_ctp_itc, ato_motor_vehicles]
+    confidence: high
+
+  insurance_premium:
+    description: Motor vehicle or general insurance premium (comprehensive, third party property)
+    gst_credit: business_use
+    xero_decision: full_credit
+    note: GST = 10% of (premium + emergency services / fire levy where charged).
+    sources: [ato_insurance, nsw_insurance_duty]
+    confidence: high
+
+  insurance_esl:
+    description: Emergency services levy / fire services levy on an insurance policy
+    gst_credit: business_use
+    xero_decision: full_credit
+    note: Included in the GST base together with the premium (NSW order of calculation).
+    sources: [nsw_insurance_duty]
+    confidence: medium
+
+  stamp_duty:
+    description: Insurance duty or motor vehicle (transfer) duty
+    gst_credit: none
+    xero_decision: outside_gst
+    note: State tax calculated on top of the GST-inclusive amount; not itself subject to GST.
+    sources: [nsw_insurance_duty, ato_motor_vehicles]
+    confidence: high
+
+  # ---------- C. Overseas supplier invoices ----------
+  overseas_services_or_digital:
+    description: Services or digital products from an overseas supplier
+    gst_credit: none
+    xero_decision: no_gst_purchase
+    flags:
+      - when: invoice_shows_au_gst
+        text: "Overseas supplier charged Australian GST. Give them the ABN and ask for a refund; a credit needs a valid tax invoice."
+      - when: business_use < 1.0
+        text: "Not fully for business: reverse charge GST may apply."
+    sources: [ato_cross_border_b2b, ato_reverse_charge]
+    confidence: medium
+
+  overseas_goods_low_value:
+    description: Goods from overseas, customs value $1,000 or less
+    gst_credit: none
+    xero_decision: no_gst_purchase
+    flags:
+      - when: invoice_shows_au_gst
+        text: "Supplier charged GST on low value goods to a GST-registered business. Ask for a refund."
+    sources: [ato_importing, ato_simpler_bas]
+    confidence: medium
+
+  overseas_goods_imported:
+    description: Goods over $1,000 imported through customs
+    gst_credit: check
+    xero_decision: check
+    note: GST is paid at the border (import declaration), not on the supplier invoice. The supplier bill has no GST; the import GST comes on the customs/broker document.
+    flags:
+      - when: always
+        text: "Imported goods over $1,000: GST is on the customs or broker document, not this invoice. Match them."
+    sources: [ato_importing]
+    confidence: medium
