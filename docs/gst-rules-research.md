@@ -15,7 +15,7 @@ The accountant therefore does not need to tell us their tax codes up front. They
 
 ## Question answered without asking: refunds and FX fees, separate or netted?
 
-(This applies to card statements, which now live in [`restaurant-ops`](../../restaurant-ops/ROADMAP.md). Section A of `gst_au.yaml` is used there.)
+(This applies to problem A, card statements: format in [`xero-csv-format.md`](xero-csv-format.md), rules in the `card_*` entries of `gst_au.yaml`.)
 
 **Separate, always: one CSV line per printed statement line.** Reasons:
 
